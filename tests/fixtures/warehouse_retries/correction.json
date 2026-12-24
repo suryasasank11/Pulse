@@ -1,0 +1,6 @@
+[
+  {"id": "100", "title": "Senior Data Engineer", "created": "2025-04-29T09:00:00Z", "updated_at": "2025-05-01T12:00:00Z", "salary_min": 120000, "salary_max": 140000, "description": "Python and SQL"},
+  {"id": "100", "title": "Data Engineer II", "created": "2025-04-29T09:00:00Z", "updated_at": "2025-05-01T11:00:00Z", "salary_min": 105000, "salary_max": 115000, "description": "Scala"},
+  {"id": "200", "title": "Platform Engineer", "salary_min": 90000, "salary_max": 110000, "description": "Docker"},
+  {"id": "300", "title": "Research Analyst"}
+]

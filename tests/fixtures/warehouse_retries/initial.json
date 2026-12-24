@@ -1,0 +1,6 @@
+[
+  {"id": "100", "title": "Data Engineer", "created": "2025-04-29T09:00:00Z", "updated_at": "2025-05-01T10:00:00Z", "salary_min": 100000, "salary_max": 120000, "description": "Java"},
+  {"id": "100", "title": "Data Engineer", "created": "2025-04-29T09:00:00Z", "updated_at": "2025-05-01T10:00:00Z", "salary_min": 100000, "salary_max": 120000, "description": "Java"},
+  {"id": "200", "title": "Platform Engineer", "salary_min": 80000, "salary_max": 100000, "description": "AWS"},
+  {"title": "Missing ID", "salary_min": 999999, "description": "Kafka"}
+]

@@ -1,0 +1,14 @@
+{
+  "postings": [
+    {"posting_id": "adzuna-100", "title": "Senior Data Engineer", "salary_min_usd": 120000, "salary_max_usd": 140000, "salary_avg_usd": 130000},
+    {"posting_id": "adzuna-200", "title": "Platform Engineer", "salary_min_usd": 90000, "salary_max_usd": 110000, "salary_avg_usd": 100000},
+    {"posting_id": "adzuna-300", "title": "Research Analyst", "salary_min_usd": null, "salary_max_usd": null, "salary_avg_usd": null}
+  ],
+  "posting_skills": [
+    ["adzuna-100", "python"],
+    ["adzuna-100", "sql"],
+    ["adzuna-200", "docker"]
+  ],
+  "corrected_posting_ids": ["adzuna-100", "adzuna-200"],
+  "rejected_input_rows_missing_id": 1
+}
