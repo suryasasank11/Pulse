@@ -195,8 +195,8 @@ A few choices that make the project robust rather than just functional:
   warehouse layer runs in one Docker container defined in `docker-compose.override.yml`.
 - **Idempotent, date-driven runs.** `load_raw` deletes and reloads each `ingestion_date`
   partition, and a single threaded run date make re-runs safe.
-- **Reproducible config, no secrets in git.** The dbt profile is generated at task runtime
-  from environment variables; `.env.example` documents every key.
+- **Reproducible config, no secrets in git.** The checked-in dbt profile reads credentials
+  from environment variables. See `.env.example` for the settings.
 
 ---
 

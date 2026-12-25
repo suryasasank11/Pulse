@@ -18,9 +18,6 @@ from airflow.providers.docker.operators.docker import DockerOperator
 SOURCES = ("remoteok", "adzuna", "usajobs")
 SPARK_IMAGE = "pulse-spark"
 DBT_DIR = "/usr/local/airflow/dbt"
-# dbt's profile is written fresh at task runtime (see _dbt_bash) into this dir,
-# so we never depend on a host-provided profiles.yml or its encoding.
-DBT_PROFILES_DIR = "/tmp/pulse_dbt"
 
 
 def _spark_env() -> dict[str, str]:
@@ -31,35 +28,13 @@ def _spark_env() -> dict[str, str]:
 
 
 def _dbt_env() -> dict[str, str]:
-    # Forward Postgres creds into the task env; the profiles.yml written at
-    # runtime reads them via shell expansion.
+    # dbt resolves these values after parsing the checked-in profile.
     keys = ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     return {k: os.environ[k] for k in keys if k in os.environ}
 
 
 def _dbt_bash(cmd: str) -> str:
-    # Write a clean profiles.yml at runtime from the task env, then run dbt
-    # against it. Unquoted heredoc => the shell substitutes the real cred
-    # values, so there is no host file, no encoding risk, no path guessing.
-    return (
-        "set -e\n"
-        f"mkdir -p {DBT_PROFILES_DIR}\n"
-        f"cat > {DBT_PROFILES_DIR}/profiles.yml <<PROFILESEOF\n"
-        "pulse:\n"
-        "  target: prod\n"
-        "  outputs:\n"
-        "    prod:\n"
-        "      type: postgres\n"
-        '      host: "${POSTGRES_HOST:-warehouse}"\n'
-        "      port: ${POSTGRES_PORT:-5432}\n"
-        '      user: "$POSTGRES_USER"\n'
-        '      password: "$POSTGRES_PASSWORD"\n'
-        '      dbname: "${POSTGRES_DB:-pulse}"\n'
-        "      schema: marts\n"
-        "      threads: 4\n"
-        "PROFILESEOF\n"
-        f"cd {DBT_DIR} && dbt {cmd} --profiles-dir {DBT_PROFILES_DIR}\n"
-    )
+    return f"cd {DBT_DIR} && dbt {cmd} --profiles-dir . --target prod"
 
 
 @dag(

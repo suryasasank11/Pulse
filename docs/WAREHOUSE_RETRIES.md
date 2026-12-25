@@ -6,6 +6,9 @@ first successful conditional PUT. Local bronze uses the modification time of the
 published by the first successful atomic link. Replaying identical bytes in the same
 partition reuses the existing batch and its timestamp. The logical date continues to
 identify the partition Airflow replaces in a single PostgreSQL transaction.
+Identical replays of the original `<source>.json` files reuse the archived file.
+If a historical replay already created a digest copy of those same bytes, Spark
+reads the archived file with its original date-based fallback.
 
 Spark ranks the candidates within a source and date. dbt ranks the resulting rows
 across dates. Both select the first row in this descending order, with nulls last.
@@ -54,6 +57,8 @@ to save a JSON report. The [input batches and expected rows](../tests/fixtures/w
 cover an exact duplicate, same-day corrections, a late older version, a missing ID,
 and a posting with two skills. The checks compare posting IDs, fact keys, titles,
 minimum, maximum and average salaries, and the exact posting–skill pairs.
+Run `python -m unittest tests.test_bronze_retries` to check archived batch replay
+against local storage and an S3 client stub.
 
 The restart scenario confirms the raw load committed and the fact table does not
 exist, then opens fresh connections, retries the last load, and builds and verifies
@@ -70,9 +75,15 @@ Core 1.11.11. [Full scenario metrics](warehouse_retry_results.json)
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Clean load | 9 | 3 | 2 of 2 | 3 | 0 | 0 | 0 | 0 | |
 | Identical replay | 13 | 3 | 2 of 2 | 3 | 0 | 0 | 0 | 0 | |
-| Restart after load | 9 | 3 | 2 of 2 | 3 | 0 | 0 | 0 | 0 | 7.232 s |
+| Restart after load | 9 | 3 | 2 of 2 | 3 | 0 | 0 | 0 | 0 | 5.887 s |
 
 The replay submits the four rows from the original batch again. Bronze retains nine
 rows across the three unique batches throughout the test. The input contains one
 missing-ID row, which is submitted twice in the replay scenario. No scenario
 produced an unexpected posting key or skill pair.
+
+A separate legacy replay retained the corrected $120,000 salary after resubmitting
+the archived $100,000 posting and including a stale digest copy. USAJobs read a
+digest-named batch and kept the newer version’s salary and skills. The production
+dbt profile connected to PostgreSQL with a password containing a double quote
+and a backslash.

@@ -8,6 +8,7 @@ layer, so the raw record is always available to reprocess.
 from __future__ import annotations
 
 import os
+from contextlib import closing
 from datetime import date, datetime, timezone
 from hashlib import sha256
 from pathlib import Path
@@ -21,6 +22,10 @@ def _bronze_prefix(source: str, logical_date: date) -> str:
     return f"bronze/source={source}/ingestion_date={logical_date.isoformat()}/"
 
 
+def _batch_filename(payload: bytes) -> str:
+    return f"{sha256(payload).hexdigest()}.json"
+
+
 def _s3_client():
     import boto3
 
@@ -31,9 +36,15 @@ def _s3_client():
 
 def write_bronze(payload: bytes, source: str, logical_date: date) -> str:
     """Land each distinct payload once per source and logical date."""
-    key = f"{_bronze_prefix(source, logical_date)}{sha256(payload).hexdigest()}.json"
+    prefix = _bronze_prefix(source, logical_date)
+    key = prefix + _batch_filename(payload)
+    legacy_key = f"{prefix}{source}.json"
     if settings.data_lake_backend == "s3":
-        return _write_s3(payload, key)
+        return _write_s3(payload, key, legacy_key)
+
+    legacy_path = Path(settings.data_lake_root) / legacy_key
+    if legacy_path.is_file() and legacy_path.read_bytes() == payload:
+        return str(legacy_path)
     return _write_local(payload, key)
 
 
@@ -59,10 +70,22 @@ def _write_local(payload: bytes, key: str) -> str:
     return str(path)
 
 
-def _write_s3(payload: bytes, key: str) -> str:
+def _read_s3_batch(s3, key: str) -> bytes | None:
+    try:
+        response = s3.get_object(Bucket=settings.s3_bucket, Key=key)
+    except s3.exceptions.NoSuchKey:
+        return None
+    with closing(response["Body"]) as body:
+        return body.read()
+
+
+def _write_s3(payload: bytes, key: str, legacy_key: str) -> str:
     from botocore.exceptions import ClientError
 
     s3 = _s3_client()
+    if _read_s3_batch(s3, legacy_key) == payload:
+        return f"s3://{settings.s3_bucket}/{legacy_key}"
+
     try:
         s3.put_object(
             Bucket=settings.s3_bucket,
@@ -82,30 +105,49 @@ def bronze_batches(source: str, logical_date: date) -> list[tuple[str, str | Non
     prefix = _bronze_prefix(source, logical_date)
     legacy_name = f"{source}.json"
     if settings.data_lake_backend == "s3":
-        s3 = _s3_client()
-        pages = s3.get_paginator("list_objects_v2").paginate(
-            Bucket=settings.s3_bucket, Prefix=prefix, Delimiter="/"
-        )
-        batches = []
-        for page in pages:
-            for item in page.get("Contents", []):
-                key = item["Key"]
-                if not key.endswith(".json"):
-                    continue
-                ingested_at = None
-                if key.rsplit("/", 1)[-1] != legacy_name:
-                    obj = s3.head_object(Bucket=settings.s3_bucket, Key=key)
-                    ingested_at = obj["Metadata"]["ingested-at"]
-                batches.append((f"s3a://{settings.s3_bucket}/{key}", ingested_at))
-        return batches
+        return _s3_batches(prefix, prefix + legacy_name)
+
+    partition = Path(settings.data_lake_root) / prefix
+    paths = sorted(partition.glob("*.json"))
+    legacy_path = partition / legacy_name
+    # An earlier replay may already have stored the same legacy bytes under a digest.
+    legacy_copy = None
+    if legacy_path in paths and len(paths) > 1:
+        legacy_copy = partition / _batch_filename(legacy_path.read_bytes())
 
     return [
         (
             # Hadoop Path escapes the raw path itself, including '=' in partitions.
             unquote(path.resolve().as_uri()),
             None
-            if path.name == legacy_name
+            if path == legacy_path
             else datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(),
         )
-        for path in sorted((Path(settings.data_lake_root) / prefix).glob("*.json"))
+        for path in paths
+        if path != legacy_copy
     ]
+
+
+def _s3_batches(prefix: str, legacy_key: str) -> list[tuple[str, str | None]]:
+    s3 = _s3_client()
+    pages = s3.get_paginator("list_objects_v2").paginate(
+        Bucket=settings.s3_bucket, Prefix=prefix, Delimiter="/"
+    )
+    keys = [item["Key"] for page in pages for item in page.get("Contents", [])]
+    keys = [key for key in keys if key.endswith(".json")]
+    legacy_copy = None
+    if legacy_key in keys and len(keys) > 1:
+        legacy_payload = _read_s3_batch(s3, legacy_key)
+        if legacy_payload is not None:
+            legacy_copy = prefix + _batch_filename(legacy_payload)
+
+    batches = []
+    for key in keys:
+        if key == legacy_copy:
+            continue
+        ingested_at = None
+        if key != legacy_key:
+            obj = s3.head_object(Bucket=settings.s3_bucket, Key=key)
+            ingested_at = obj["Metadata"]["ingested-at"]
+        batches.append((f"s3a://{settings.s3_bucket}/{key}", ingested_at))
+    return batches
