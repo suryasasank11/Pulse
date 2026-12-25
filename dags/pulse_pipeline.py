@@ -22,22 +22,6 @@ DBT_DIR = "/usr/local/airflow/dbt"
 # so we never depend on a host-provided profiles.yml or its encoding.
 DBT_PROFILES_DIR = "/tmp/pulse_dbt"
 
-COPY_JOBS = """
-    copy into raw_jobs from @pulse_silver_stage
-    pattern = '.*silver/jobs/.*[.]parquet'
-    file_format = (format_name = pulse_parquet_format)
-    match_by_column_name = case_insensitive
-    on_error = abort_statement
-"""
-
-COPY_SKILLS = """
-    copy into raw_job_skills from @pulse_silver_stage
-    pattern = '.*silver/job_skills/.*[.]parquet'
-    file_format = (format_name = pulse_parquet_format)
-    match_by_column_name = case_insensitive
-    on_error = abort_statement
-"""
-
 
 def _spark_env() -> dict[str, str]:
     keys = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "S3_BUCKET")
@@ -47,16 +31,9 @@ def _spark_env() -> dict[str, str]:
 
 
 def _dbt_env() -> dict[str, str]:
-    # Forward Snowflake creds into the task env; the profiles.yml written at
+    # Forward Postgres creds into the task env; the profiles.yml written at
     # runtime reads them via shell expansion.
-    keys = (
-        "SNOWFLAKE_ACCOUNT",
-        "SNOWFLAKE_USER",
-        "SNOWFLAKE_PASSWORD",
-        "SNOWFLAKE_ROLE",
-        "SNOWFLAKE_WAREHOUSE",
-        "SNOWFLAKE_DATABASE",
-    )
+    keys = ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB")
     return {k: os.environ[k] for k in keys if k in os.environ}
 
 
@@ -72,14 +49,13 @@ def _dbt_bash(cmd: str) -> str:
         "  target: prod\n"
         "  outputs:\n"
         "    prod:\n"
-        "      type: snowflake\n"
-        '      account: "$SNOWFLAKE_ACCOUNT"\n'
-        '      user: "$SNOWFLAKE_USER"\n'
-        '      password: "$SNOWFLAKE_PASSWORD"\n'
-        '      role: "${SNOWFLAKE_ROLE:-SYSADMIN}"\n'
-        '      warehouse: "${SNOWFLAKE_WAREHOUSE:-PULSE_WH}"\n'
-        '      database: "${SNOWFLAKE_DATABASE:-PULSE}"\n'
-        "      schema: MARTS\n"
+        "      type: postgres\n"
+        '      host: "${POSTGRES_HOST:-warehouse}"\n'
+        "      port: ${POSTGRES_PORT:-5432}\n"
+        '      user: "$POSTGRES_USER"\n'
+        '      password: "$POSTGRES_PASSWORD"\n'
+        '      dbname: "${POSTGRES_DB:-pulse}"\n'
+        "      schema: marts\n"
         "      threads: 4\n"
         "PROFILESEOF\n"
         f"cd {DBT_DIR} && dbt {cmd} --profiles-dir {DBT_PROFILES_DIR}\n"
@@ -109,22 +85,51 @@ def pulse_pipeline():
         return extractors[source]().run(date.fromisoformat(ds))
 
     @task
-    def load_raw() -> None:
-        import snowflake.connector
+    def load_raw(ds: str | None = None) -> None:
+        import io
 
-        conn = snowflake.connector.connect(
-            account=os.environ["SNOWFLAKE_ACCOUNT"],
-            user=os.environ["SNOWFLAKE_USER"],
-            password=os.environ["SNOWFLAKE_PASSWORD"],
-            role=os.environ.get("SNOWFLAKE_ROLE", "SYSADMIN"),
-            warehouse=os.environ.get("SNOWFLAKE_WAREHOUSE", "PULSE_WH"),
-            database=os.environ.get("SNOWFLAKE_DATABASE", "PULSE"),
-            schema="RAW",
+        import boto3
+        import pandas as pd
+        import psycopg2
+
+        from pulse.warehouse import load_raw_partition
+
+        bucket = os.environ["S3_BUCKET"]
+        s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "us-east-2"))
+
+        def _read_silver(prefix: str) -> pd.DataFrame:
+            # Sources partition inconsistently (RemoteOK writes
+            # silver/<prefix>/ingestion_date=D/, Adzuna/USAJobs write
+            # silver/<prefix>/source=X/ingestion_date=D/), so list the whole
+            # prefix and filter on the date segment rather than anchoring on
+            # a single directory shape.
+            date_segment = f"ingestion_date={ds}/"
+            paginator = s3.get_paginator("list_objects_v2")
+            keys = [
+                o["Key"]
+                for page in paginator.paginate(Bucket=bucket, Prefix=f"silver/{prefix}/")
+                for o in page.get("Contents", [])
+                if date_segment in o["Key"] and o["Key"].endswith(".parquet")
+            ]
+            frames = [
+                pd.read_parquet(io.BytesIO(s3.get_object(Bucket=bucket, Key=k)["Body"].read()))
+                for k in keys
+            ]
+            df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
+            return df
+
+        jobs_df = _read_silver("jobs")
+        skills_df = _read_silver("job_skills")
+
+        conn = psycopg2.connect(
+            host=os.environ.get("POSTGRES_HOST", "localhost"),
+            port=os.environ.get("POSTGRES_PORT", "5432"),
+            user=os.environ["POSTGRES_USER"],
+            password=os.environ["POSTGRES_PASSWORD"],
+            dbname=os.environ.get("POSTGRES_DB", "pulse"),
         )
         try:
-            cur = conn.cursor()
-            cur.execute(COPY_JOBS)
-            cur.execute(COPY_SKILLS)
+            load_raw_partition(conn, ds, jobs_df, skills_df)
         finally:
             conn.close()
 

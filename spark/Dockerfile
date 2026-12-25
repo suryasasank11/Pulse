@@ -14,7 +14,7 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 # PySpark 3.5.3 ships a Spark build that uses the Hadoop 3.3.4 client.
-RUN pip install --no-cache-dir pyspark==3.5.3 boto3 python-dotenv
+RUN pip install --no-cache-dir pyspark==3.5.3 "boto3>=1.36" python-dotenv
 
 # Matching S3A jars so Spark can read/write s3a:// (one-time ~300 MB download).
 ARG HADOOP_AWS=3.3.4

@@ -2,9 +2,8 @@
 
 sources:
   - name: pulse_raw
-    description: "Landing tables loaded from S3 silver Parquet via COPY."
-    database: PULSE
-    schema: RAW
+    description: "Landing tables loaded from S3 silver Parquet by the Airflow load_raw task."
+    schema: "{{ var('schema_prefix', '') }}raw"
     tables:
       - name: raw_jobs
       - name: raw_job_skills

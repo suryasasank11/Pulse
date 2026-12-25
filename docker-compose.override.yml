@@ -1,0 +1,67 @@
+services:
+  scheduler:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      POSTGRES_HOST: warehouse
+      # .env sets POSTGRES_PORT to the *host*-published port (5433, see
+      # below); inside the Docker network the warehouse is always reached
+      # on its normal internal port 5432, so pin it back here.
+      POSTGRES_PORT: "5432"
+  triggerer:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      POSTGRES_HOST: warehouse
+      # .env sets POSTGRES_PORT to the *host*-published port (5433, see
+      # below); inside the Docker network the warehouse is always reached
+      # on its normal internal port 5432, so pin it back here.
+      POSTGRES_PORT: "5432"
+  api-server:
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      POSTGRES_HOST: warehouse
+      # .env sets POSTGRES_PORT to the *host*-published port (5433, see
+      # below); inside the Docker network the warehouse is always reached
+      # on its normal internal port 5432, so pin it back here.
+      POSTGRES_PORT: "5432"
+
+  # Local Postgres warehouse (replaces Snowflake). Schemas + RAW
+  # tables are created on first boot from sql/00_setup.sql; dbt
+  # owns STAGING/MARTS. Merged in automatically by `astro dev start`.
+  # For standalone use without Astro (just dbt/API work), use
+  # docker-compose.warehouse.yml instead — this file alone isn't a
+  # valid compose project (scheduler/triggerer/api-server below have
+  # no image until Astro merges them onto its generated base compose).
+  warehouse:
+    image: postgres:16
+    restart: unless-stopped
+    # Astro's generated compose puts scheduler/triggerer/api-server on a
+    # network named "airflow" (not Compose's implicit per-project default
+    # network). Without this, "warehouse" ends up isolated on its own
+    # network and the other containers can't resolve its hostname at all.
+    networks:
+      - airflow
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulse}
+      POSTGRES_DB: ${POSTGRES_DB:-pulse}
+    ports:
+      # Host port 5433, not 5432: Astro's own Airflow-metadata Postgres
+      # container also wants host 5432 and will win that race, silently
+      # leaving this container unpublished. Internally (container-to-
+      # container, e.g. scheduler -> warehouse) it's still plain 5432 —
+      # only the host-side port changes.
+      - "5433:5432"
+    volumes:
+      - pulse_warehouse_data:/var/lib/postgresql/data
+      - ./sql/00_setup.sql:/docker-entrypoint-initdb.d/00_setup.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulse} -d ${POSTGRES_DB:-pulse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pulse_warehouse_data:

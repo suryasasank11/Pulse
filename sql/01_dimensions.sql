@@ -1,91 +1,85 @@
 -- ============================================================
 -- 01_dimensions.sql
--- The six dimension tables of the star schema (gold / MARTS).
---
--- NOTE on CREATE OR REPLACE: each run drops and recreates the
--- table (and any data in it). That is exactly what we want while
--- we are still shaping the schema and before real data is loaded.
--- Once dbt owns these tables (later phase), dbt manages them.
+-- The six dimension tables of the star schema (gold / marts), as
+-- a manual reference / initial scaffold. dbt owns and rebuilds
+-- these tables on every `dbt run` (materialized: table); this
+-- script is not auto-executed by the "warehouse" container.
 --
 -- NOTE on keys: every dimension has a surrogate primary key.
 --   * dim_date uses a "smart" integer key in YYYYMMDD form.
---   * Every other dim uses a 32-char hash of its natural key,
+--   * Every other dim uses a 32-char hex md5() of its natural key,
 --     generated downstream by dbt. The DDL just declares the
 --     column; it does not generate the value.
 -- ============================================================
 
-
-USE ROLE SYSADMIN;
-USE WAREHOUSE AI_JOBS_WH;
-USE SCHEMA AI_JOBS.MARTS;
-USE SCHEMA AI_JOBS.MARTS;
+SET search_path TO marts;
 
 -- ---------- dim_date ----------
 -- Static calendar reference data. date_key is YYYYMMDD
 -- (e.g. 20260531): human-readable, naturally sortable, and
 -- stable forever, so it is the one key we do not hash.
-CREATE OR REPLACE TABLE dim_date (
-    date_key      NUMBER(8,0)  NOT NULL,   -- YYYYMMDD
+CREATE TABLE IF NOT EXISTS marts.dim_date (
+    date_key      INTEGER      NOT NULL,   -- YYYYMMDD
     full_date     DATE         NOT NULL,
-    year          NUMBER(4,0)  NOT NULL,
-    quarter       NUMBER(1,0)  NOT NULL,   -- 1..4
-    month         NUMBER(2,0)  NOT NULL,   -- 1..12
+    year          INTEGER      NOT NULL,
+    quarter       INTEGER      NOT NULL,   -- 1..4
+    month         INTEGER      NOT NULL,   -- 1..12
     month_name    VARCHAR(9)   NOT NULL,   -- short name, e.g. 'May'
-    week_of_year  NUMBER(2,0)  NOT NULL,   -- ISO week 1..53
-    day_of_week   NUMBER(1,0)  NOT NULL,   -- ISO: 1=Mon .. 7=Sun
+    week_of_year  INTEGER      NOT NULL,   -- ISO week 1..53
+    day_of_week   INTEGER      NOT NULL,   -- 0=Sun .. 6=Sat
     day_name      VARCHAR(9)   NOT NULL,   -- short name, e.g. 'Sat'
     is_weekend    BOOLEAN      NOT NULL,
     CONSTRAINT pk_dim_date PRIMARY KEY (date_key)
-)
-COMMENT = 'Calendar dimension';
+);
+COMMENT ON TABLE marts.dim_date IS 'Calendar dimension';
 
 -- ---------- dim_company ----------
-CREATE OR REPLACE TABLE dim_company (
+CREATE TABLE IF NOT EXISTS marts.dim_company (
     company_key   VARCHAR(32)  NOT NULL,   -- hashed surrogate (set by dbt)
-    company_name  VARCHAR      NOT NULL,   -- natural key
-    industry      VARCHAR,
-    company_size  VARCHAR,                 -- e.g. '1-50', '51-200'
+    company_name  TEXT         NOT NULL,   -- natural key
+    industry      TEXT,
+    company_size  TEXT,                    -- e.g. '1-50', '51-200'
     is_startup    BOOLEAN,
     CONSTRAINT pk_dim_company PRIMARY KEY (company_key)
-)
-COMMENT = 'Hiring companies';
+);
+COMMENT ON TABLE marts.dim_company IS 'Hiring companies';
 
 -- ---------- dim_location ----------
-CREATE OR REPLACE TABLE dim_location (
+CREATE TABLE IF NOT EXISTS marts.dim_location (
     location_key  VARCHAR(32)  NOT NULL,
-    city          VARCHAR,
-    state         VARCHAR,                 -- 2-letter US state where known
-    country       VARCHAR,
-    region        VARCHAR,                 -- e.g. 'West', 'Northeast'
+    city          TEXT,
+    state         TEXT,                    -- 2-letter US state where known
+    country       TEXT,
+    region        TEXT,                    -- e.g. 'West', 'Northeast'
     is_remote     BOOLEAN      NOT NULL,
     CONSTRAINT pk_dim_location PRIMARY KEY (location_key)
-)
-COMMENT = 'Normalized job locations';
+);
+COMMENT ON TABLE marts.dim_location IS 'Normalized job locations';
 
 -- ---------- dim_role ----------
-CREATE OR REPLACE TABLE dim_role (
+CREATE TABLE IF NOT EXISTS marts.dim_role (
     role_key         VARCHAR(32)  NOT NULL,
-    role_family      VARCHAR      NOT NULL,  -- 'ML Engineer', 'Data Engineer', ...
-    seniority_level  VARCHAR,                -- 'intern','entry','mid','senior','staff','principal'
-    employment_type  VARCHAR,                -- 'full_time','part_time','contract','internship'
+    role_family      TEXT         NOT NULL,  -- 'ML Engineer', 'Data Engineer', ...
+    seniority_level  TEXT,                   -- 'intern','entry','mid','senior','staff','principal'
+    employment_type  TEXT,                   -- 'full_time','part_time','contract','internship'
     CONSTRAINT pk_dim_role PRIMARY KEY (role_key)
-)
-COMMENT = 'Standardized role family, seniority, employment type';
+);
+COMMENT ON TABLE marts.dim_role IS 'Standardized role family, seniority, employment type';
 
 -- ---------- dim_source ----------
-CREATE OR REPLACE TABLE dim_source (
+CREATE TABLE IF NOT EXISTS marts.dim_source (
     source_key   VARCHAR(32)  NOT NULL,
-    source_name  VARCHAR      NOT NULL,    -- 'RemoteOK','Adzuna','USAJobs','HackerNews'
-    source_type  VARCHAR,                  -- 'api','aggregator','government','community'
+    source_name  TEXT         NOT NULL,    -- 'RemoteOK','Adzuna','USAJobs','HackerNews'
+    source_type  TEXT,                     -- 'api','aggregator','government','community'
     CONSTRAINT pk_dim_source PRIMARY KEY (source_key)
-)
-COMMENT = 'Origin job board / API';
+);
+COMMENT ON TABLE marts.dim_source IS 'Origin job board / API';
 
 -- ---------- dim_skill ----------
-CREATE OR REPLACE TABLE dim_skill (
+CREATE TABLE IF NOT EXISTS marts.dim_skill (
     skill_key       VARCHAR(32)  NOT NULL,
-    skill_name      VARCHAR      NOT NULL,  -- 'Python','PyTorch','Spark', ...
-    skill_category  VARCHAR,                -- 'language','framework','cloud','tool','database'
+    skill_name      TEXT         NOT NULL,  -- 'Python','PyTorch','Spark', ...
+    skill_category  TEXT,                   -- 'language','framework','cloud','tool','database'
     CONSTRAINT pk_dim_skill PRIMARY KEY (skill_key)
-)
-COMMENT = 'Catalog of skills mentioned in postings';
+);
+COMMENT ON TABLE marts.dim_skill IS 'Catalog of skills mentioned in postings';

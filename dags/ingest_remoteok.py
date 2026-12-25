@@ -39,9 +39,8 @@ def ingest_remoteok():
         from pulse.extractors.remoteok import RemoteOKExtractor
 
         # Airflow injects this run's data-interval date. We land into THAT
-        # date's partition, so re-running any date overwrites the same file
-        # (idempotent) instead of creating duplicates. Falls back to "now"
-        # if the context value isn't available.
+        # date's partition. Identical payloads reuse their original batch.
+        # Falls back to "now" if the context value isn't available.
         ingestion_date = (data_interval_start or pendulum.now("UTC")).date()
 
         path = RemoteOKExtractor().run(logical_date=ingestion_date)

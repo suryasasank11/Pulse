@@ -1,0 +1,50 @@
+{
+  "clean_load": {
+    "input_rows": 9,
+    "rejected_input_rows_missing_id": 1,
+    "distinct_postings": 3,
+    "expected_corrections_applied": 2,
+    "posting_skill_pairs": 3,
+    "duplicate_posting_keys": 0,
+    "duplicate_posting_skill_pairs": 0,
+    "missing_posting_keys": 0,
+    "unexpected_posting_keys": 0,
+    "missing_posting_skill_pairs": 0,
+    "unexpected_posting_skill_pairs": 0,
+    "wrong_field_values": 0,
+    "wrong_salary_values": 0,
+    "recovery_seconds": null
+  },
+  "identical_replay": {
+    "input_rows": 13,
+    "rejected_input_rows_missing_id": 2,
+    "distinct_postings": 3,
+    "expected_corrections_applied": 2,
+    "posting_skill_pairs": 3,
+    "duplicate_posting_keys": 0,
+    "duplicate_posting_skill_pairs": 0,
+    "missing_posting_keys": 0,
+    "unexpected_posting_keys": 0,
+    "missing_posting_skill_pairs": 0,
+    "unexpected_posting_skill_pairs": 0,
+    "wrong_field_values": 0,
+    "wrong_salary_values": 0,
+    "recovery_seconds": null
+  },
+  "restart_after_load": {
+    "input_rows": 9,
+    "rejected_input_rows_missing_id": 1,
+    "distinct_postings": 3,
+    "expected_corrections_applied": 2,
+    "posting_skill_pairs": 3,
+    "duplicate_posting_keys": 0,
+    "duplicate_posting_skill_pairs": 0,
+    "missing_posting_keys": 0,
+    "unexpected_posting_keys": 0,
+    "missing_posting_skill_pairs": 0,
+    "unexpected_posting_skill_pairs": 0,
+    "wrong_field_values": 0,
+    "wrong_salary_values": 0,
+    "recovery_seconds": 7.232
+  }
+}

@@ -1,13 +1,21 @@
 pulse:
-  target: ci
+  target: dev
   outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      port: "{{ env_var('POSTGRES_PORT', '5433') | as_number }}"
+      user: "{{ env_var('POSTGRES_USER', 'pulse') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD', 'pulse') }}"
+      dbname: "{{ env_var('POSTGRES_DB', 'pulse') }}"
+      schema: staging
+      threads: 4
     ci:
-      type: snowflake
-      account: ci
+      type: postgres
+      host: ci
+      port: 5432
       user: ci
       password: ci
-      role: ci
-      warehouse: ci
-      database: ci
+      dbname: ci
       schema: ci
       threads: 1

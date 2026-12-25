@@ -1,0 +1,35 @@
+# Standalone Postgres warehouse — for running dbt/API/tests locally
+# WITHOUT the full Astro/Airflow stack:
+#   docker compose -f docker-compose.warehouse.yml up -d
+#
+# docker-compose.override.yml (merged automatically by `astro dev start`)
+# defines this same service for the full pipeline; this file exists
+# because Docker Compose validates every service in a -f file before
+# starting any of them, and the override file's scheduler/triggerer/
+# api-server entries have no image/build of their own — they only get
+# one once Astro merges the override onto its generated base compose.
+# Keep this in sync with the `warehouse` service in
+# docker-compose.override.yml if you change one.
+services:
+  warehouse:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulse}
+      POSTGRES_DB: ${POSTGRES_DB:-pulse}
+    ports:
+      # Host 5433 (not 5432) to avoid colliding with Astro's own
+      # Airflow-metadata Postgres container. See docker-compose.override.yml.
+      - "5433:5432"
+    volumes:
+      - pulse_warehouse_data:/var/lib/postgresql/data
+      - ./sql/00_setup.sql:/docker-entrypoint-initdb.d/00_setup.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulse} -d ${POSTGRES_DB:-pulse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pulse_warehouse_data:

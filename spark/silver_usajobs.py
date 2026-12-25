@@ -10,13 +10,11 @@ qualification summary into the posting-skill bridge.
 from __future__ import annotations
 
 import argparse
-import os
 from datetime import date
 
-from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from pulse.config import settings
+from pulse.silver import build_spark, optional_col, posting_id, read_bronze, write_silver
 
 SKILL_VOCAB = [
     "python",
@@ -71,70 +69,31 @@ SKILL_VOCAB = [
 D = "MatchedObjectDescriptor"
 
 
-def build_spark() -> SparkSession:
-    builder = SparkSession.builder.appName("pulse-silver-usajobs")
-    if settings.data_lake_backend == "s3":
-        builder = (
-            builder.config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
-            .config("spark.hadoop.fs.s3a.access.key", os.getenv("AWS_ACCESS_KEY_ID", ""))
-            .config("spark.hadoop.fs.s3a.secret.key", os.getenv("AWS_SECRET_ACCESS_KEY", ""))
-            .config(
-                "spark.hadoop.fs.s3a.endpoint",
-                f"s3.{settings.aws_region}.amazonaws.com",
-            )
-            .config("spark.hadoop.fs.s3a.endpoint.region", settings.aws_region)
-            .config("spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version", "2")
-        )
-    return builder.getOrCreate()
-
-
-def storage_paths(run_date: date):
-    d = run_date.isoformat()
-    base = (
-        f"s3a://{settings.s3_bucket}"
-        if settings.data_lake_backend == "s3"
-        else "file://" + os.path.abspath(settings.data_lake_root)
-    )
-    return (
-        f"{base}/bronze/source=USAJobs/ingestion_date={d}/USAJobs.json",
-        f"{base}/silver/jobs/source=USAJobs/ingestion_date={d}/",
-        f"{base}/silver/job_skills/source=USAJobs/ingestion_date={d}/",
-    )
-
-
-def col_or_null(df: DataFrame, name: str):
-    return F.col(name) if name in df.columns else F.lit(None)
-
-
 def main(run_date: date) -> None:
-    spark = build_spark()
-    spark.sparkContext.setLogLevel("WARN")
-
-    bronze_path, jobs_path, skills_path = storage_paths(run_date)
-    print(f"Reading bronze: {bronze_path}", flush=True)
-
-    raw = spark.read.option("multiLine", "true").json(bronze_path)
-    print(f"Columns found: {raw.columns}", flush=True)
-    print(f"Rows read: {raw.count()}", flush=True)
+    spark = build_spark("USAJobs")
+    raw = read_bronze(spark, "USAJobs", run_date)
 
     if D not in raw.columns:
         raise SystemExit(f"expected '{D}' in payload; got {raw.columns}")
 
     pay = F.col(f"{D}.PositionRemuneration").getItem(0)
     is_annual = pay.getField("RateIntervalCode") == F.lit("PA")
-
     base = raw.select(
-        F.concat(F.lit("usajobs-"), col_or_null(raw, "MatchedObjectId").cast("string")).alias(
-            "posting_id"
-        ),
+        posting_id(optional_col(raw, "MatchedObjectId"), "usajobs-").alias("posting_id"),
         F.lit("USAJobs").alias("source"),
         F.trim(F.col(f"{D}.PositionTitle")).alias("title"),
         F.trim(F.col(f"{D}.OrganizationName")).alias("company"),
         F.trim(F.col(f"{D}.PositionLocationDisplay")).alias("location_raw"),
         F.when(is_annual, pay.getField("MinimumRange").cast("double")).alias("salary_min_src"),
         F.when(is_annual, pay.getField("MaximumRange").cast("double")).alias("salary_max_src"),
-        F.to_timestamp(F.col(f"{D}.PublicationStartDate")).alias("posted_at"),
-        F.col(f"{D}.PositionURI").alias("job_url"),
+        F.try_to_timestamp(optional_col(raw, f"{D}.PublicationStartDate")).alias("posted_at"),
+        F.coalesce(
+            F.try_to_timestamp(optional_col(raw, f"{D}.LastModifiedDate")),
+            F.try_to_timestamp(optional_col(raw, "LastModifiedDate")),
+        ).alias("source_updated_at"),
+        "ingested_at",
+        "ingestion_date",
+        optional_col(raw, f"{D}.PositionURI").cast("string").alias("job_url"),
         F.col(f"{D}.QualificationSummary").alias("summary"),
     ).filter(F.col("title").isNotNull())
 
@@ -165,23 +124,7 @@ def main(run_date: date) -> None:
                 )
             ).rlike("remote|telework"),
         )
-        .withColumn("ingestion_date", F.lit(run_date.isoformat()))
     )
-
-    jobs_silver = norm.select(
-        "posting_id",
-        "source",
-        "title",
-        "company",
-        "location_raw",
-        "salary_min_usd",
-        "salary_max_usd",
-        "salary_avg_usd",
-        "is_remote",
-        "job_url",
-        "posted_at",
-        "ingestion_date",
-    ).dropDuplicates(["posting_id"])
 
     matched = F.array_distinct(
         F.array_compact(
@@ -196,22 +139,7 @@ def main(run_date: date) -> None:
             )
         )
     )
-    skills_silver = (
-        norm.select("posting_id", "ingestion_date", matched.alias("skills"))
-        .select("posting_id", "ingestion_date", F.explode_outer("skills").alias("skill"))
-        .filter(F.col("skill").isNotNull())
-        .dropDuplicates(["posting_id", "skill"])
-    )
-
-    print(f"Writing jobs   -> {jobs_path}", flush=True)
-    jobs_silver.write.mode("overwrite").parquet(jobs_path)
-    print(f"Writing skills -> {skills_path}", flush=True)
-    skills_silver.write.mode("overwrite").parquet(skills_path)
-
-    print(
-        f"DONE. USAJobs jobs: {jobs_silver.count()} | skills: {skills_silver.count()}",
-        flush=True,
-    )
+    write_silver(norm, matched, "USAJobs", run_date)
     spark.stop()
 
 

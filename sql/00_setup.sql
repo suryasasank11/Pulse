@@ -1,42 +1,57 @@
 -- ============================================================
 -- 00_setup.sql
--- Creates the warehouse, database, and schemas for the
--- AI Job Market Analytics Platform.
+-- Creates the medallion schemas and the RAW landing tables for
+-- the AI Job Market Analytics Platform, running on local Postgres.
 --
--- Run ONCE, with a role allowed to create these objects
--- (SYSADMIN is fine on a trial account).
--- Every statement uses IF NOT EXISTS, so it is safe to re-run.
--- Run order for the whole project: 00 -> 01 -> 02 -> 03
+-- Mounted into /docker-entrypoint-initdb.d, so Postgres runs this
+-- automatically the first time the "warehouse" container starts
+-- with an empty data volume. Every statement uses IF NOT EXISTS,
+-- so it is also safe to re-run by hand.
 -- ============================================================
 
--- A small, cost-controlled compute warehouse.
--- XSMALL is the cheapest size. AUTO_SUSPEND = 60 parks it after
--- 60 seconds idle and AUTO_RESUME wakes it on the next query, so
--- you only ever pay for seconds you actually compute.
-USE ROLE SYSADMIN;
+-- The medallion layers, as schemas. STAGING and MARTS are owned by
+-- dbt (views / tables respectively); RAW is loaded directly by the
+-- Airflow load_raw task, so its tables are declared here.
+CREATE SCHEMA IF NOT EXISTS raw;
+CREATE SCHEMA IF NOT EXISTS staging;
+CREATE SCHEMA IF NOT EXISTS marts;
 
-CREATE WAREHOUSE IF NOT EXISTS AI_JOBS_WH
-    WAREHOUSE_SIZE       = 'XSMALL'
-    AUTO_SUSPEND         = 60
-    AUTO_RESUME          = TRUE
-    INITIALLY_SUSPENDED  = TRUE
-    COMMENT = 'Compute for the AI jobs analytics platform';
+COMMENT ON SCHEMA raw IS 'Bronze: raw landed data, as ingested';
+COMMENT ON SCHEMA staging IS 'Silver: cleaned and conformed';
+COMMENT ON SCHEMA marts IS 'Gold: star schema for analytics';
 
--- One database for the entire project.
-CREATE DATABASE IF NOT EXISTS AI_JOBS
-    COMMENT = 'AI / ML / DS / DE job market analytics platform';
+-- ---------- raw.raw_jobs ----------
+-- Landed from S3 silver Parquet by the load_raw task (bulk insert,
+-- truncate-and-load per ingestion_date).
+CREATE TABLE IF NOT EXISTS raw.raw_jobs (
+    posting_id      TEXT,
+    source          TEXT,
+    title           TEXT,
+    company         TEXT,
+    location_raw    TEXT,
+    salary_min_usd  NUMERIC(12,2),
+    salary_max_usd  NUMERIC(12,2),
+    salary_avg_usd  NUMERIC(12,2),
+    is_remote       BOOLEAN,
+    job_url         TEXT,
+    posted_at       TIMESTAMP,
+    ingestion_date  DATE
+);
 
-USE DATABASE AI_JOBS;
+ALTER TABLE raw.raw_jobs
+    ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS ingested_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS version_id TEXT;
 
--- The medallion layers, as schemas. We build the gold star
--- schema (MARTS) first; RAW and STAGING get used in later phases.
-CREATE SCHEMA IF NOT EXISTS RAW
-    COMMENT = 'Bronze: raw landed data, as ingested';
-CREATE SCHEMA IF NOT EXISTS STAGING
-    COMMENT = 'Silver: cleaned and conformed';
-CREATE SCHEMA IF NOT EXISTS MARTS
-    COMMENT = 'Gold: star schema for analytics';
+CREATE INDEX IF NOT EXISTS ix_raw_jobs_ingestion_date ON raw.raw_jobs (ingestion_date);
 
--- Set the working context for the scripts that follow.
-USE SCHEMA   AI_JOBS.MARTS;
-USE WAREHOUSE AI_JOBS_WH;
+-- ---------- raw.raw_job_skills ----------
+CREATE TABLE IF NOT EXISTS raw.raw_job_skills (
+    posting_id      TEXT,
+    skill           TEXT,
+    ingestion_date  DATE
+);
+
+ALTER TABLE raw.raw_job_skills ADD COLUMN IF NOT EXISTS version_id TEXT;
+
+CREATE INDEX IF NOT EXISTS ix_raw_job_skills_ingestion_date ON raw.raw_job_skills (ingestion_date);

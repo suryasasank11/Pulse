@@ -2,12 +2,11 @@ pulse:
   target: ci
   outputs:
     ci:
-      type: snowflake
-      account: ci
+      type: postgres
+      host: ci
+      port: 5432
       user: ci
       password: ci
-      role: ci
-      warehouse: ci
-      database: ci
+      dbname: ci
       schema: ci
       threads: 1
